@@ -19,6 +19,21 @@ button:disabled{opacity:.5}
 #status{color:var(--blood);min-height:28px}
 .roast{font-size:28px;border-top:1px solid var(--tape);padding:16px 0;margin:0}
 canvas{width:100%;height:auto;border:2px solid var(--tape);margin-top:18px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);margin:12px 0;touch-action:manipulation}
+#board button{margin:0;padding:0;border:0;aspect-ratio:1;font:min(10vw,46px)/1 serif;background:#77736a}
+#board button.l{background:#b5b1a5}
+#board button.w{color:#fff;text-shadow:0 0 3px #000,0 0 3px #000}
+#board button.b{color:#000}
+#board button.sel{background:var(--blood)}
+#board button.to{box-shadow:inset 0 0 0 4px var(--blood)}
+#coach{display:block;width:150px;margin:0 auto}
+#coach .laser,#coach .evil{display:none}
+#coach.p2 .laser,#coach.p2 .evil,#coach.p1 .evil{display:inline}
+#coach.p1,#coach.p2{animation:gl .9s steps(2) infinite}
+@keyframes gl{50%{transform:translateX(4px) skewX(6deg);filter:drop-shadow(-5px 0 var(--blood)) drop-shadow(5px 0 #3aa)}}
+@media(prefers-reduced-motion:reduce){#coach{animation:none!important}}
+#hp{height:22px;border:2px solid var(--bone)}#hp div{height:100%;background:var(--blood);transition:width .5s}
+#say{min-height:56px;font-size:28px;margin:8px 0}
 </style></head><body><main>
 <button id="mute" aria-pressed="false">Sound: on</button>
 <h1>I HATE CHESS</h1>
@@ -100,7 +115,7 @@ function analyse(games){
   const mine=g.moves.filter((_,i)=>i%2===(g.color==='white'?0:1));
   if(mine.slice(0,6).some(m=>m[0]==='Q'))queen++;
   speeds[g.speed]=(speeds[g.speed]||0)+1;
-  if(g.opening){const k=g.opening+'|'+g.color;(op[k]=op[k]||{name:g.opening,color:g.color,n:0,pts:0,l:0});op[k].n++;op[k].pts+=g.score;if(!g.score)op[k].l++}
+  if(g.opening){const k=g.opening+'|'+g.color;(op[k]=op[k]||{name:g.opening,color:g.color,n:0,pts:0,l:0});op[k].n++;op[k].pts+=g.score;if(!g.score){op[k].l++;op[k].line=g.moves.slice(0,8)}}
  }
  const worst=Object.values(op).filter(o=>o.n>=3&&o.l).sort((a,b)=>a.pts/a.n-b.pts/b.n||b.n-a.n)[0];
  const speed=Object.keys(speeds).sort((a,b)=>speeds[b]-speeds[a])[0];
@@ -158,11 +173,16 @@ async function show(s){
  await Promise.all([document.fonts.load('100px Anton'),document.fonts.load('60px VT323')]).catch(()=>{});
  const c=card(s,lines[s.n<10&&lines[1]?1:0]||'I have seen enough.');
  $('out').append(c);
+ await exportButtons(c,$('out'));
+ el('button',s.worst?`Fight your ${s.worst.name}`:'Fight Coach Evil').onclick=e=>{e.target.disabled=true;fight(s)};
+}
+async function exportButtons(c,box){
  const blob=await new Promise(r=>c.toBlob(r,'image/png'));
  const file=new File([blob],'i-hate-chess.png',{type:'image/png'});
  const save=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;document.body.append(a);a.click();a.remove()};
- if(navigator.canShare?.({files:[file]}))el('button','Share card').onclick=()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')save()});
- el('button','Save image').onclick=save;
+ const add=(t,fn)=>{const e=document.createElement('button');e.textContent=t;e.onclick=fn;box.append(e)};
+ if(navigator.canShare?.({files:[file]}))add('Share card',()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')save()}));
+ add('Save image',save);
 }
 $('f').onsubmit=async e=>{
  e.preventDefault();
@@ -177,4 +197,110 @@ $('f').onsubmit=async e=>{
  }catch(err){$('status').textContent=err.message;tone(90,.4,'square')}
  finally{$('go').disabled=false}
 };
+</script><script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const SF='https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+let engine;
+function think(fen,skill,ms){
+ return new Promise((ok,no)=>{
+  let score=0;
+  const fail=()=>{clearTimeout(t);no(Error('engine'))},t=setTimeout(fail,30000);
+  engine.onerror=fail;
+  engine.onmessage=e=>{
+   const l=String(e.data),m=l.match(/score (cp|mate) (-?\d+)/);
+   if(m)score=m[1]==='cp'?+m[2]:(m[2]>0?2000:-2000);
+   if(l.startsWith('bestmove')){clearTimeout(t);ok({score:Math.max(-2000,Math.min(2000,score)),best:l.split(' ')[1]})}
+  };
+  engine.postMessage('setoption name Skill Level value '+skill);
+  engine.postMessage('position fen '+fen);
+  engine.postMessage('go movetime '+ms);
+ });
+}
+const TAUNTS=[
+ ['Hi friend! I am Coach Evil. The name is a family thing.','Let us learn together!','No pressure. I brought snacks.'],
+ ['I rEmEmBeR tHiS oPeNiNg.','Friendship.exe has stopped responding.','Your games. I have watched them. All of them.'],
+ ['LASERS ARE A LEGAL MOVE.','Your pieces asked me for asylum.','Think carefully. It would be a first.']
+];
+const ART='<circle cx="60" cy="38" r="28" fill="#ddd"/><path d="M42 60h36l16 62H26zM18 120h84v16H18z" fill="#ddd"/><g fill="#000"><circle cx="49" cy="34" r="5"/><circle cx="71" cy="34" r="5"/></g><path d="M46 50q14 10 28 0" stroke="#000" stroke-width="4" fill="none"/><g class="evil" stroke="#000" stroke-width="5"><path d="M39 22l18 8M81 22l-18 8"/></g><g class="laser" stroke="#e0202c" stroke-width="6"><path d="M49 34L0 110M71 34l49 76"/></g>';
+
+function fight(s){
+ const w=s.worst,me=w&&w.color==='black'?'b':'w',g=new Chess();
+ for(const m of (w&&w.line)||[]){if(!g.move(m,{sloppy:true}))break}
+ engine?.terminate();
+ engine=new Worker(URL.createObjectURL(new Blob([`importScripts("${SF}")`])));
+ const box=document.createElement('div');
+ box.innerHTML='<svg id="coach" viewBox="0 0 120 140" role="img" aria-label="Coach Evil, a cursed pawn">'+ART+'</svg><div>Coach Evil</div><div id="hp" role="meter" aria-label="Coach health"><div></div></div><p id="say" aria-live="polite"></p><div id="board"></div><p id="note"></p><button id="quit">Resign</button>';
+ $('out').append(box);
+ const q=x=>box.querySelector(x);
+ let hp=100,sel=null,busy=true,over=false,turns=0,blunders=0,worst=null,best=0,phase=0;
+ const say=t=>q('#say').textContent=t;
+ function draw(){
+  q('#hp div').style.width=hp+'%';q('#coach').setAttribute('class','p'+phase);
+  const b=q('#board');b.replaceChildren();
+  const targets=sel?g.moves({square:sel,verbose:true}).map(m=>m.to):[];
+  for(let i=0;i<64;i++){
+   const n=me==='w'?i:63-i,sq='abcdefgh'[n%8]+(8-(n>>3)),p=g.get(sq),c=document.createElement('button');
+   c.className=((n%8+(n>>3))%2?'':'l ')+(p?p.color:'')+(sq===sel?' sel':'')+(targets.includes(sq)?' to':'');
+   c.textContent=p?{k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'}[p.type]+'\uFE0E':'';
+   c.setAttribute('aria-label',sq+(p?' '+(p.color==='w'?'white ':'black ')+p.type:''));
+   c.onclick=()=>tap(sq,targets);b.append(c);
+  }
+ }
+ async function finish(title){
+  if(over)return;over=true;busy=true;sel=null;draw();q('#quit').remove();boom();
+  say(title);
+  const c=document.createElement('canvas');c.width=1080;c.height=1920;
+  const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,1080,1920);x.textAlign='center';
+  const text=(t,y,size,font='VT323',col='#fff')=>{x.fillStyle=col;do{x.font=size+'px '+font;size-=2}while(x.measureText(t).width>940&&size>20);x.fillText(t,540,y)};
+  text('I HATE CHESS',250,200,'Anton');text(s.name+' vs Coach Evil',350,64);
+  pawn(x,540,560);x.strokeStyle='#e0202c';x.lineWidth=18;x.beginPath();x.moveTo(500,545);x.lineTo(60,950);x.moveTo(580,545);x.lineTo(1020,950);x.stroke();
+  text(title,1100,130,'Anton');
+  text(`Coach health left: ${hp}%`,1240,70);
+  text(`${turns} moves played, ${blunders} ${blunders===1?'blunder':'blunders'}`,1330,62);
+  if(worst)text(`Worst move: ${worst}`,1420,62);
+  if(w)text(`Arena: ${w.name} as ${w.color}`,1530,56,'VT323','#aaa');
+  box.append(c);await exportButtons(c,box);
+  const again=document.createElement('button');again.textContent='Rematch';again.onclick=()=>{box.remove();fight(s)};box.append(again);
+ }
+ function ended(){
+  if(g.in_checkmate()){const won=g.turn()!==me;if(won)hp=0;finish(won?'YOU WON':'YOU LOST')}
+  else if(g.in_draw()||g.in_stalemate()||g.in_threefold_repetition())finish('A DRAW');
+  return over;
+ }
+ async function coachTurn(){
+  const {best:m}=await think(g.fen(),3,300);if(over)return;
+  g.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]||'q'});tone(200,.15,'square');
+  draw();if(ended())return;
+  best=(await think(g.fen(),20,700)).score;
+  if(!over){busy=false;q('#note').textContent='Your move. Good moves hurt him.'}
+ }
+ async function tap(sq,targets){
+  if(busy||over)return;
+  if(!targets.includes(sq)){sel=g.get(sq)?.color===me?sq:null;draw();return}
+  busy=true;const mv=g.move({from:sel,to:sq,promotion:'q'});sel=null;turns++;tone(420,.1,'square');draw();
+  q('#note').textContent='He is thinking…';
+  try{
+   if(g.in_checkmate()||g.in_draw()||g.in_stalemate())return void ended();
+   const loss=Math.max(0,best+(await think(g.fen(),20,700)).score);if(over)return;
+   let verdict;
+   if(loss<35){hp-=12;verdict='Great move. He felt that.';tone(120,.4)}
+   else if(loss<90){hp-=6;verdict='Decent. A small dent.'}
+   else if(loss<200){verdict='Shaky. He is unharmed.'}
+   else{hp+=8;blunders++;verdict='Blunder. He is healing.';boom();if(!worst||loss>worst.loss)worst={loss,san:mv.san,toString(){return this.san}}}
+   hp=Math.max(0,Math.min(100,hp));
+   phase=Math.max(phase,turns>=7||hp<50||blunders>1?2:turns>=3||blunders?1:0);
+   say(verdict+' “'+pick(TAUNTS[phase])+'”');draw();
+   if(!hp)return void finish('YOU WON');
+   await coachTurn();
+  }catch(e){broken()}
+ }
+ function broken(){if(!over){say('The chess engine did not load. Check your internet, then reload the page.');q('#note').textContent=''}}
+ q('#quit').onclick=()=>finish('YOU RESIGNED');
+ say(TAUNTS[0][0]);draw();q('#note').textContent='Waking the engine…';box.scrollIntoView();
+ (async()=>{
+  if(ended())return;
+  if(g.turn()!==me)await coachTurn();
+  else{best=(await think(g.fen(),20,700)).score;busy=false;q('#note').textContent='Your move. Tap a piece.'}
+ })().catch(broken);
+}
 </script></body></html>
