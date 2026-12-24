@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>I Hate Chess</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=VT323&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#000;--bone:#e8e4d8;--blood:#e0202c;--tape:#8a877e;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--bone);font:22px/1.25 VT323,monospace;padding:env(safe-area-inset-top) 18px env(safe-area-inset-bottom)}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(transparent 0 2px,#0007 3px 4px)}
+main{max-width:460px;margin:auto;padding:24px 0 48px}
+h1{font:400 clamp(64px,22vw,104px)/.95 Anton,Impact,sans-serif;margin:24px 0;text-shadow:3px 0 var(--blood),-3px 0 #3aa}
+label{display:block;margin:14px 0 4px}
+input,select,button{width:100%;font:26px VT323,monospace;padding:12px;border:2px solid var(--bone);background:var(--ink);color:var(--bone);border-radius:0}
+button{margin-top:14px;background:var(--bone);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--blood)}
+#mute{width:auto;font-size:20px;padding:4px 10px;float:right;margin:0;background:var(--ink);color:var(--bone)}
+#status{color:var(--blood);min-height:28px}
+.roast{font-size:28px;border-top:1px solid var(--tape);padding:16px 0;margin:0}
+canvas{width:100%;height:auto;border:2px solid var(--tape);margin-top:18px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);margin:12px 0;touch-action:manipulation}
+#board button{margin:0;padding:0;border:0;aspect-ratio:1;font:min(10vw,46px)/1 serif;background:#77736a}
+#board button.l{background:#b5b1a5}
+#board button.w{color:#fff;text-shadow:0 0 3px #000,0 0 3px #000}
+#board button.b{color:#000}
+#board button.sel{background:var(--blood)}
+#board button.to{box-shadow:inset 0 0 0 4px var(--blood)}
+#coach{display:block;width:150px;margin:0 auto}
+#coach .laser,#coach .evil{display:none}
+#coach.p2 .laser,#coach.p2 .evil,#coach.p1 .evil{display:inline}
+#coach.p1,#coach.p2{animation:gl .9s steps(2) infinite}
+@keyframes gl{50%{transform:translateX(4px) skewX(6deg);filter:drop-shadow(-5px 0 var(--blood)) drop-shadow(5px 0 #3aa)}}
+@media(prefers-reduced-motion:reduce){#coach{animation:none!important}}
+#hp{height:22px;border:2px solid var(--bone)}#hp div{height:100%;background:var(--blood);transition:width .5s}
+#say{min-height:56px;font-size:28px;margin:8px 0}
+</style></head><body><main>
+<button id="mute" aria-pressed="false">Sound: on</button>
+<h1>I HATE CHESS</h1>
+<form id="f">
+<label for="site">Where do you suffer?</label>
+<select id="site"><option value="chesscom">Chess.com</option><option value="lichess">Lichess</option></select>
+<label for="user">Your username</label>
+<input id="user" required autocapitalize="none" autocomplete="off" spellcheck="false">
+<button id="go">Roast my chess</button>
+</form>
+<p id="status" role="status"></p>
+<section id="out"></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let muted=false,ac;
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent='Sound: '+(muted?'off':'on');$('mute').setAttribute('aria-pressed',muted)};
+function tone(f,d,type='sawtooth',delay=0){
+ if(muted)return;
+ ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+ const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+delay;
+ o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f/3,t+d);
+ g.gain.setValueAtTime(.25,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
+ o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d);
+}
+const boom=()=>{tone(160,.6);tone(63,.9,'square',.05)};
+
+async function get(url,opts){
+ let r;
+ try{r=await fetch(url,opts)}catch(e){throw Error('Could not reach the chess site. Check your connection, and open this page from a web host.')}
+ if(r.status===404)throw Error('No player by that name. Check the spelling and the site.');
+ if(r.status===429)throw Error('The chess site wants a break. Wait one minute and try again.');
+ if(!r.ok)throw Error('The chess site returned error '+r.status+'. Try again shortly.');
+ return r;
+}
+const sans=pgn=>pgn.replace(/^\[.*\]$/gm,'').replace(/\{[^}]*\}/g,'').replace(/\d+\.+/g,'').trim().split(/\s+/).filter(m=>!/^(1-0|0-1|1\/2-1\/2|\*)$/.test(m));
+function family(slug){
+ const w=[];
+ for(const p of slug.split('-')){
+  if(/^\d|\.\.\./.test(p))break;
+  w.push(p);
+  if(/^(Defense|Game|Opening|Gambit|Attack|System)$/.test(p))break;
+ }
+ return w.join(' ')||'Unnamed Opening';
+}
+async function chesscom(u){
+ const base='https://api.chess.com/pub/player/'+encodeURIComponent(u.toLowerCase());
+ await get(base);
+ const {archives}=await (await get(base+'/games/archives')).json();
+ let out=[];
+ for(let i=archives.length-1;i>=0&&out.length<100;i--){
+  $('status').textContent='Digging up bodies… '+out.length+' games';
+  const {games}=await (await get(archives[i])).json();
+  out=games.filter(g=>g.rules==='chess'&&g.pgn&&!/\[SetUp "1"\]/.test(g.pgn)).map(g=>{
+   const color=g.white.username.toLowerCase()===u.toLowerCase()?'white':'black',me=g[color],them=g[color==='white'?'black':'white'];
+   const r=me.result,score=r==='win'?1:them.result==='win'?0:.5;
+   const eco=(g.pgn.match(/\[ECOUrl "[^"]*\/openings\/([^"]+)"/)||[])[1];
+   return {t:g.end_time,color,score,end:r==='resigned'?'resign':r==='timeout'?'time':r,rating:me.rating,speed:g.time_class,opening:eco?family(eco):null,moves:sans(g.pgn),name:me.username};
+  }).concat(out);
+ }
+ return out.slice(-100);
+}
+async function lichess(u){
+ const info=await (await get('https://lichess.org/api/user/'+encodeURIComponent(u))).json();
+ if(info.disabled)throw Error('That account is closed.');
+ const text=await (await get('https://lichess.org/api/games/user/'+encodeURIComponent(u)+'?max=100&moves=true&opening=true&perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence',{headers:{Accept:'application/x-ndjson'}})).text();
+ return text.trim().split('\n').filter(Boolean).map(JSON.parse).filter(g=>g.variant==='standard'&&!g.initialFen&&!['aborted','noStart','created','started'].includes(g.status)).map(g=>{
+  const color=g.players.white.user?.id===info.id?'white':'black';
+  return {t:g.lastMoveAt,color,score:g.winner?(g.winner===color?1:0):.5,end:g.status==='resign'?'resign':g.status==='outoftime'?'time':g.status,rating:g.players[color].rating,speed:g.speed,opening:g.opening?family(g.opening.name.split(/[:,]/)[0].replace(/ /g,'-')):null,moves:(g.moves||'').split(' '),name:info.username};
+ }).reverse();
+}
+
+function analyse(games){
+ const losses=games.filter(g=>g.score===0);
+ let streak=0,worstStreak=0,queen=0;
+ const op={},speeds={};
+ for(const g of games){
+  streak=g.score===0?streak+1:0;worstStreak=Math.max(worstStreak,streak);
+  const mine=g.moves.filter((_,i)=>i%2===(g.color==='white'?0:1));
+  if(mine.slice(0,6).some(m=>m[0]==='Q'))queen++;
+  speeds[g.speed]=(speeds[g.speed]||0)+1;
+  if(g.opening){const k=g.opening+'|'+g.color;(op[k]=op[k]||{name:g.opening,color:g.color,n:0,pts:0,l:0});op[k].n++;op[k].pts+=g.score;if(!g.score){op[k].l++;op[k].line=g.moves.slice(0,8)}}
+ }
+ const worst=Object.values(op).filter(o=>o.n>=3&&o.l).sort((a,b)=>a.pts/a.n-b.pts/b.n||b.n-a.n)[0];
+ const speed=Object.keys(speeds).sort((a,b)=>speeds[b]-speeds[a])[0];
+ return {name:games.at(-1).name,n:games.length,wins:games.filter(g=>g.score===1).length,losses:losses.length,draws:games.filter(g=>g.score===.5).length,
+  resign:losses.filter(g=>g.end==='resign').length,time:losses.filter(g=>g.end==='time').length,queen,streak:worstStreak,worst,speed,
+  rating:games.filter(g=>g.speed===speed).at(-1).rating};
+}
+const pick=a=>a[Math.random()*a.length|0];
+const times=n=>n+(n===1?' time':' times');
+function roasts(s){
+ const out=[],w=s.worst;
+ if(w)out.push(`${w.name} as ${w.color}: ${w.n} games, ${w.l} ${w.l===1?'loss':'losses'}. `+pick(['It is not an opening. It is a crime scene.','You keep going back. It does not love you.','Police have asked you to stop.']));
+ if(s.resign)out.push(`You resigned ${times(s.resign)} in ${s.losses} losses. `+pick(['The white flag has its own frequent flyer card.','Your king has trust issues.']));
+ if(s.time)out.push(`You lost on time ${times(s.time)}. `+pick(['The clock was moving. Were you informed?','Deep thought. Shallow results.']));
+ if(s.queen)out.push(`Your queen left home by move 6 in ${s.queen} of ${s.n} games. `+pick(['She has no plan. She just wants to be out.','Nobody told her it was dangerous. Several pieces tried.']));
+ if(s.streak>1)out.push(`Longest losing streak: ${s.streak}. `+pick(['At any point you could have closed the app.','The "new game" button fears you.']));
+ if(!s.losses)out.push(`${s.n} games and no losses. There is nothing to roast. This is deeply unsettling.`);
+ return out;
+}
+
+function pawn(x,cx,cy){
+ x.fillStyle='#ddd';x.beginPath();x.arc(cx,cy,100,0,7);x.fill();
+ x.beginPath();x.moveTo(cx-60,cy+70);x.lineTo(cx+60,cy+70);x.lineTo(cx+120,cy+280);x.lineTo(cx-120,cy+280);x.fill();
+ x.fillRect(cx-150,cy+270,300,45);
+ x.fillStyle=x.strokeStyle='#000';x.lineWidth=10;
+ for(const d of[-40,40]){x.beginPath();x.moveTo(cx+d-20,cy-35);x.lineTo(cx+d+20,cy+5);x.moveTo(cx+d+20,cy-35);x.lineTo(cx+d-20,cy+5);x.stroke()}
+ x.beginPath();x.moveTo(cx-55,cy+45);for(let i=1;i<=6;i++)x.lineTo(cx-55+i*18,cy+45+(i%2?18:0));x.stroke();
+}
+function card(s,line){
+ const c=document.createElement('canvas');c.width=1080;c.height=1920;
+ const x=c.getContext('2d');
+ x.fillStyle='#000';x.fillRect(0,0,1080,1920);
+ x.textAlign='center';
+ const text=(t,y,size,font='VT323',col='#fff')=>{x.fillStyle=col;do{x.font=size+'px '+font;size-=2}while(x.measureText(t).width>940&&size>20);x.fillText(t,540,y)};
+ text('I HATE CHESS',270,210,'Anton');
+ text(s.name,360,70);
+ pawn(x,540,520);
+ text(String(s.rating),1140,330,'Anton');
+ text(s.speed+' rating',1200,55,'VT323','#aaa');
+ text(`${s.wins} won, ${s.losses} lost, ${s.draws} drawn`,1300,62);
+ text(`last ${s.n} ${s.n===1?'game':'games'}`,1360,48,'VT323','#aaa');
+ x.font='58px VT323';x.fillStyle='#fff';
+ let row='',y=1470;
+ for(const w of line.split(' ')){if(x.measureText(row+w).width>900){x.fillText(row,540,y);y+=62;row=''}row+=w+' '}
+ x.fillText(row,540,y);
+ for(let i=0;i<9000;i++){x.fillStyle=`rgba(255,255,255,${Math.random()*.13})`;x.fillRect(Math.random()*1080,Math.random()*1920,3,3)}
+ x.fillStyle='rgba(0,0,0,.25)';for(let i=0;i<1920;i+=8)x.fillRect(0,i,1080,3);
+ return c;
+}
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;$('out').append(e);return e}
+async function show(s){
+ const lines=roasts(s);
+ if(s.n<10)lines.unshift(`Only ${s.n} public ${s.n===1?'game':'games'}. A small sample of a large problem.`);
+ lines.forEach(l=>el('p',l,'roast'));
+ await Promise.all([document.fonts.load('100px Anton'),document.fonts.load('60px VT323')]).catch(()=>{});
+ const c=card(s,lines[s.n<10&&lines[1]?1:0]||'I have seen enough.');
+ $('out').append(c);
+ await exportButtons(c,$('out'));
+ el('button',s.worst?`Fight your ${s.worst.name}`:'Fight Coach Evil').onclick=e=>{e.target.disabled=true;fight(s)};
+}
+async function exportButtons(c,box){
+ const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+ const file=new File([blob],'i-hate-chess.png',{type:'image/png'});
+ const save=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;document.body.append(a);a.click();a.remove()};
+ const add=(t,fn)=>{const e=document.createElement('button');e.textContent=t;e.onclick=fn;box.append(e)};
+ if(navigator.canShare?.({files:[file]}))add('Share card',()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')save()}));
+ add('Save image',save);
+}
+$('f').onsubmit=async e=>{
+ e.preventDefault();
+ const u=$('user').value.trim();
+ $('out').replaceChildren();
+ if(!/^[\w-]{2,30}$/.test(u)){$('status').textContent='Usernames use letters, numbers, _ and - only.';return}
+ boom();$('go').disabled=true;$('status').textContent='Opening your file…';
+ try{
+  const games=await ($('site').value==='lichess'?lichess:chesscom)(u);
+  if(!games.length){$('status').textContent='No public standard games found. You cannot lose what you never played. Play one, then come back.';return}
+  $('status').textContent='';await show(analyse(games));boom();
+ }catch(err){$('status').textContent=err.message;tone(90,.4,'square')}
+ finally{$('go').disabled=false}
+};
+</script><script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const SF='https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+let engine;
+function think(fen,skill,ms){
+ return new Promise((ok,no)=>{
+  let score=0;
+  const fail=()=>{clearTimeout(t);no(Error('engine'))},t=setTimeout(fail,30000);
+  engine.onerror=fail;
+  engine.onmessage=e=>{
+   const l=String(e.data),m=l.match(/score (cp|mate) (-?\d+)/);
+   if(m)score=m[1]==='cp'?+m[2]:(m[2]>0?2000:-2000);
+   if(l.startsWith('bestmove')){clearTimeout(t);ok({score:Math.max(-2000,Math.min(2000,score)),best:l.split(' ')[1]})}
+  };
+  engine.postMessage('setoption name Skill Level value '+skill);
+  engine.postMessage('position fen '+fen);
+  engine.postMessage('go movetime '+ms);
+ });
+}
+const TAUNTS=[
+ ['Hi friend! I am Coach Evil. The name is a family thing.','Let us learn together!','No pressure. I brought snacks.'],
+ ['I rEmEmBeR tHiS oPeNiNg.','Friendship.exe has stopped responding.','Your games. I have watched them. All of them.'],
+ ['LASERS ARE A LEGAL MOVE.','Your pieces asked me for asylum.','Think carefully. It would be a first.']
+];
+const ART='<circle cx="60" cy="38" r="28" fill="#ddd"/><path d="M42 60h36l16 62H26zM18 120h84v16H18z" fill="#ddd"/><g fill="#000"><circle cx="49" cy="34" r="5"/><circle cx="71" cy="34" r="5"/></g><path d="M46 50q14 10 28 0" stroke="#000" stroke-width="4" fill="none"/><g class="evil" stroke="#000" stroke-width="5"><path d="M39 22l18 8M81 22l-18 8"/></g><g class="laser" stroke="#e0202c" stroke-width="6"><path d="M49 34L0 110M71 34l49 76"/></g>';
+
+function fight(s){
+ const w=s.worst,me=w&&w.color==='black'?'b':'w',g=new Chess();
+ for(const m of (w&&w.line)||[]){if(!g.move(m,{sloppy:true}))break}
+ engine?.terminate();
+ engine=new Worker(URL.createObjectURL(new Blob([`importScripts("${SF}")`])));
+ const box=document.createElement('div');
+ box.innerHTML='<svg id="coach" viewBox="0 0 120 140" role="img" aria-label="Coach Evil, a cursed pawn">'+ART+'</svg><div>Coach Evil</div><div id="hp" role="meter" aria-label="Coach health"><div></div></div><p id="say" aria-live="polite"></p><div id="board"></div><p id="note"></p><button id="quit">Resign</button>';
+ $('out').append(box);
+ const q=x=>box.querySelector(x);
+ let hp=100,sel=null,busy=true,over=false,turns=0,blunders=0,worst=null,best=0,phase=0;
+ const say=t=>q('#say').textContent=t;
+ function draw(){
+  q('#hp div').style.width=hp+'%';q('#coach').setAttribute('class','p'+phase);
+  const b=q('#board');b.replaceChildren();
+  const targets=sel?g.moves({square:sel,verbose:true}).map(m=>m.to):[];
+  for(let i=0;i<64;i++){
+   const n=me==='w'?i:63-i,sq='abcdefgh'[n%8]+(8-(n>>3)),p=g.get(sq),c=document.createElement('button');
+   c.className=((n%8+(n>>3))%2?'':'l ')+(p?p.color:'')+(sq===sel?' sel':'')+(targets.includes(sq)?' to':'');
+   c.textContent=p?{k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'}[p.type]+'\uFE0E':'';
+   c.setAttribute('aria-label',sq+(p?' '+(p.color==='w'?'white ':'black ')+p.type:''));
+   c.onclick=()=>tap(sq,targets);b.append(c);
+  }
+ }
+ async function finish(title){
+  if(over)return;over=true;busy=true;sel=null;draw();q('#quit').remove();boom();
+  say(title);
+  const c=document.createElement('canvas');c.width=1080;c.height=1920;
+  const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,1080,1920);x.textAlign='center';
+  const text=(t,y,size,font='VT323',col='#fff')=>{x.fillStyle=col;do{x.font=size+'px '+font;size-=2}while(x.measureText(t).width>940&&size>20);x.fillText(t,540,y)};
+  text('I HATE CHESS',250,200,'Anton');text(s.name+' vs Coach Evil',350,64);
+  pawn(x,540,560);x.strokeStyle='#e0202c';x.lineWidth=18;x.beginPath();x.moveTo(500,545);x.lineTo(60,950);x.moveTo(580,545);x.lineTo(1020,950);x.stroke();
+  text(title,1100,130,'Anton');
+  text(`Coach health left: ${hp}%`,1240,70);
+  text(`${turns} moves played, ${blunders} ${blunders===1?'blunder':'blunders'}`,1330,62);
+  if(worst)text(`Worst move: ${worst}`,1420,62);
+  if(w)text(`Arena: ${w.name} as ${w.color}`,1530,56,'VT323','#aaa');
+  box.append(c);await exportButtons(c,box);
+  const again=document.createElement('button');again.textContent='Rematch';again.onclick=()=>{box.remove();fight(s)};box.append(again);
+ }
+ function ended(){
+  if(g.in_checkmate()){const won=g.turn()!==me;if(won)hp=0;finish(won?'YOU WON':'YOU LOST')}
+  else if(g.in_draw()||g.in_stalemate()||g.in_threefold_repetition())finish('A DRAW');
+  return over;
+ }
+ async function coachTurn(){
+  const {best:m}=await think(g.fen(),3,300);if(over)return;
+  g.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]||'q'});tone(200,.15,'square');
+  draw();if(ended())return;
+  best=(await think(g.fen(),20,700)).score;
+  if(!over){busy=false;q('#note').textContent='Your move. Good moves hurt him.'}
+ }
+ async function tap(sq,targets){
+  if(busy||over)return;
+  if(!targets.includes(sq)){sel=g.get(sq)?.color===me?sq:null;draw();return}
+  busy=true;const mv=g.move({from:sel,to:sq,promotion:'q'});sel=null;turns++;tone(420,.1,'square');draw();
+  q('#note').textContent='He is thinking…';
+  try{
+   if(g.in_checkmate()||g.in_draw()||g.in_stalemate())return void ended();
+   const loss=Math.max(0,best+(await think(g.fen(),20,700)).score);if(over)return;
+   let verdict;
+   if(loss<35){hp-=12;verdict='Great move. He felt that.';tone(120,.4)}
+   else if(loss<90){hp-=6;verdict='Decent. A small dent.'}
+   else if(loss<200){verdict='Shaky. He is unharmed.'}
+   else{hp+=8;blunders++;verdict='Blunder. He is healing.';boom();if(!worst||loss>worst.loss)worst={loss,san:mv.san,toString(){return this.san}}}
+   hp=Math.max(0,Math.min(100,hp));
+   phase=Math.max(phase,turns>=7||hp<50||blunders>1?2:turns>=3||blunders?1:0);
+   say(verdict+' “'+pick(TAUNTS[phase])+'”');draw();
+   if(!hp)return void finish('YOU WON');
+   await coachTurn();
+  }catch(e){broken()}
+ }
+ function broken(){if(!over){say('The chess engine did not load. Check your internet, then reload the page.');q('#note').textContent=''}}
+ q('#quit').onclick=()=>finish('YOU RESIGNED');
+ say(TAUNTS[0][0]);draw();q('#note').textContent='Waking the engine…';box.scrollIntoView();
+ (async()=>{
+  if(ended())return;
+  if(g.turn()!==me)await coachTurn();
+  else{best=(await think(g.fen(),20,700)).score;busy=false;q('#note').textContent='Your move. Tap a piece.'}
+ })().catch(broken);
+}
+</script></body></html>
